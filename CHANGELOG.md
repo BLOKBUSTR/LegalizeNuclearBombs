@@ -1,11 +1,13 @@
 # Changelog
 
-### 3.2.0
+### 3.2.0 - Sunstone Update
 
+- Fixed and recompiled for R.E.P.O. 0.5.4.
 - Expanded battery drain ability to all drones that can attach to the Nuke. Added additional config settings for each:
   `FeatherDroneBatteryDrain`, `RollDroneBatteryDrain`, and `ZeroGravityDroneBatteryDrain`.
 - Added a formal LICENSE document.
-- Upgrade project to use C# language version 12 instead of 9.
+- Simplified debug logging/config.
+- Upgraded C# project language version from 9 to 12.
 
 ### 3.1.0 - Now with even more uranium!
 

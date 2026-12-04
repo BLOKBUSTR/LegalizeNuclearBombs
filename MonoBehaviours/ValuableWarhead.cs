@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using LegalizeNuclearBombs.Patches;
 using Photon.Pun;
 using UnityEngine;
 
@@ -19,9 +20,8 @@ public class ValuableWarhead : MonoBehaviour
     public Sound warningSound;
     public Sound explosionDelaySound;
     
-    [Space]
-    public PhysGrabObject physGrabObject;
-    public PhotonView photonView;
+    private PhysGrabObject physGrabObject;
+    private PhotonView photonView;
     
     private float explosionStrength;
     private int playerDamage;
@@ -44,11 +44,16 @@ public class ValuableWarhead : MonoBehaviour
     
     private void Start()
     {
+        physGrabObject = GetComponent<PhysGrabObject>();
+        photonView = GetComponent<PhotonView>();
         material = mesh.material;
+        material.SetColor(emissionColor, Color.black);
         
         LegalizeNuclearBombs.Debug("New nuke valuable spawned", this);
         
         if (SemiFunc.IsNotMasterClient()) return;
+        
+        ItemDronePatches.nukeObjects.Add(physGrabObject);
         
         explosionStrength = LegalizeNuclearBombs.configExplosionStrength.Value;
         playerDamage = LegalizeNuclearBombs.configPlayerDamage.Value;
@@ -92,32 +97,27 @@ public class ValuableWarhead : MonoBehaviour
         LogInitValues();
     }
     
-    private void LogInitValues() => LegalizeNuclearBombs.Debug(
-        "Initialized values:" +
-        $"\nexplosionStrength = {explosionStrength}" +
-        $"\nplayerDamage = {playerDamage}" +
-        $"\nspawnUraniumCloud = {spawnUraniumCloud}" +
-        $"\nuraniumCloudSize = {uraniumCloudSize}" +
-        $"\nuraniumCloudDuration = {uraniumCloudDuration}" +
-        $"\nuraniumPlayerDamage = {uraniumPlayerDamage}" +
-        $"\nuraniumPlayerDamageRate = {uraniumPlayerDamageRate}",
-        this, LegalizeNuclearBombs.LogLevel.Verbose
-    );
+    private void LogInitValues() =>
+        LegalizeNuclearBombs.Debug(
+            "Initialized values:" +
+            $"\nexplosionStrength = {explosionStrength}" +
+            $"\nplayerDamage = {playerDamage}" +
+            $"\nspawnUraniumCloud = {spawnUraniumCloud}" +
+            $"\nuraniumCloudSize = {uraniumCloudSize}" +
+            $"\nuraniumCloudDuration = {uraniumCloudDuration}" +
+            $"\nuraniumPlayerDamage = {uraniumPlayerDamage}" +
+            $"\nuraniumPlayerDamageRate = {uraniumPlayerDamageRate}",
+            this
+        );
     
     private void Update()
     {
-        EmissionLogic();
-        if (SemiFunc.IsNotMasterClient()) return;
-        if (explosionDelayActive) ExplosionDelayLogic();
+        if (emissionActive) EmissionLogic();
+        if (SemiFunc.IsMasterClientOrSingleplayer() && explosionDelayActive) ExplosionDelayLogic();
     }
     
     private void EmissionLogic()
     {
-        if (!emissionActive)
-        {
-            emissionImpulse = true;
-            return;
-        }
         if (emissionImpulse)
         {
             GameDirector.instance.CameraImpact.ShakeDistance(
@@ -128,9 +128,8 @@ public class ValuableWarhead : MonoBehaviour
                 .25f);
             emissionImpulse = false;
         }
-        LegalizeNuclearBombs.Debug($"emissionColor: {material.GetColor(emissionColor).r}",
-            level: LegalizeNuclearBombs.LogLevel.Verbose);
-        material.SetColor(emissionColor, Color.white * Mathf.Lerp(
+        LegalizeNuclearBombs.Debug($"emissionColor: {material.GetColor(emissionColor).r}", verbose: true);
+        material.SetColor(emissionColor, Color.softRed * Mathf.Lerp(
             material.GetColor(emissionColor).r,
             Mathf.Clamp(emissionTime, 0f, 1f),
             .35f)
@@ -143,6 +142,7 @@ public class ValuableWarhead : MonoBehaviour
         
         material.SetColor(emissionColor, Color.black);
         emissionActive = false;
+        emissionImpulse = true;
     }
     
     private void ExplosionDelayLogic()
@@ -275,20 +275,25 @@ public class ValuableWarhead : MonoBehaviour
             explosionStrength,
             playerDamage,
             LegalizeNuclearBombs.configEnemyDamage.Value,
-            LegalizeNuclearBombs.configExplosionStrength.Value,
-            false,
-            false,
-            LegalizeNuclearBombs.configCameraShakeStrength.Value
+            explosionStrength,
+            shakeMultiplier: LegalizeNuclearBombs.configCameraShakeStrength.Value
         );
         
         if (spawnUraniumCloud)
         {
-            var cloud = Instantiate(uraniumCloudPrefab, center.transform.position, Quaternion.identity)
-                .GetComponent<NukeUraniumCloud>();
-            cloud.size = uraniumCloudSize;
-            cloud.duration = uraniumCloudDuration;
-            cloud.damage = uraniumPlayerDamage;
-            cloud.damageRate = uraniumPlayerDamageRate;
+            if (uraniumCloudPrefab)
+            {
+                var cloud = Instantiate(uraniumCloudPrefab, center.transform.position, Quaternion.identity)
+                    .GetComponent<WarheadUraniumCloud>();
+                cloud.size = uraniumCloudSize;
+                cloud.duration = uraniumCloudDuration;
+                cloud.damage = uraniumPlayerDamage;
+                cloud.damageRate = uraniumPlayerDamageRate;
+            }
+            else
+            {
+                LegalizeNuclearBombs.Logger.LogError("Invalid uraniumCloudPrefab");
+            }
         }
         
         if ((bool)physGrabObject) physGrabObject.impactDetector.DestroyObject();

@@ -3,7 +3,7 @@ using UnityEngine;
 #pragma warning disable CS8618
 namespace LegalizeNuclearBombs.MonoBehaviours;
 
-public class NukeUraniumCloud : MonoBehaviour
+public class WarheadUraniumCloud : MonoBehaviour
 {
     public ParticleSystem uraniumCloudParticles;
     public Light particlePointLight;
@@ -48,10 +48,9 @@ public class NukeUraniumCloud : MonoBehaviour
         uraniumGeigerLoop.PlayLoop(geigerLoopTime > 0f, 2f, .33f);
         if (geigerLoopTime > 0f) geigerLoopTime -= Time.deltaTime;
         
-        if (SemiFunc.PerSecond(1f, this))
+        if (LegalizeNuclearBombs.configVerboseDebug.Value && SemiFunc.PerSecond(1f, this))
         {
-            LegalizeNuclearBombs.Debug($"uraniumGeigerLoop playing: {uraniumGeigerLoop.Source.isPlaying}",
-                this, LegalizeNuclearBombs.LogLevel.Verbose);
+            LegalizeNuclearBombs.Debug($"uraniumGeigerLoop playing: {uraniumGeigerLoop.Source.isPlaying}", this);
         }
     }
 }

@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using BepInEx;
 using BepInEx.Configuration;
@@ -61,8 +62,7 @@ public class LegalizeNuclearBombs : BaseUnityPlugin
     public static ConfigEntry<float> configZeroGravityDroneBatteryDrain;
     
     // Debug
-    internal enum LogLevel { Disabled, Enabled, Verbose }
-    internal static ConfigEntry<LogLevel> configDebugLogLevel;
+    public static ConfigEntry<bool> configVerboseDebug;
     
     #endregion
     
@@ -74,30 +74,10 @@ public class LegalizeNuclearBombs : BaseUnityPlugin
         gameObject.hideFlags = HideFlags.HideAndDontSave;
         
         RegisterConfig();
-        Patch();
-        
-        try
-        {
-            Logger.LogInfo("Loading AssetBundle...");
-            var path = Path.Combine(Path.GetDirectoryName(Info.Location)!, "LegalizeNuclearBombs");
-            BundleLoader.LoadBundle(path, assetBundle =>
-            {
-                foreach (var a in assetBundle.GetAllAssetNames()) Logger.LogDebug(a);
-                
-                var prefab = assetBundle.LoadAsset<GameObject>("Nuke Uranium Cloud");
-                Logger.LogDebug($"{prefab}");
-                if ((bool)prefab) Utilities.FixAudioMixerGroups(prefab);
-                else Logger.LogError("Nuke Uranium Cloud prefab not found");
-            }, true);
-        }
-        catch (Exception e)
-        {
-            Logger.LogError(
-                "Failed to fix Audio Mixer Group on prefab \"Nuke Uranium Cloud\" with error: " + e.Message);
-        }
+        FixUraniumCloudAudioMixer();
+        new Harmony(Info.Metadata.GUID).PatchAll();
         
         Logger.LogInfo($"{Info.Metadata.GUID} v{Info.Metadata.Version} has loaded!");
-        if (configDebugLogLevel.Value > LogLevel.Disabled) Logger.LogDebug("Debug logging is enabled.");
     }
     
     private void RegisterConfig()
@@ -125,40 +105,40 @@ public class LegalizeNuclearBombs : BaseUnityPlugin
         configExplosionDelayTime = Config.Bind("Explosion Delay", "ExplosionDelayTime", 1f,
             // ReSharper disable once StringLiteralTypo
             new ConfigDescription("Time in seconds that the explosion will be delayed after the nuke has taken its last hit. Can be adjusted to match the length of a custom sound added with loaforcsSoundAPI, as long as it's under 10 seconds. Please do not change if using the default sound.",
-                new AcceptableValueRange<float>(0f, 10f)));
-        configExplosionDelayVolume = Config.Bind("Explosion Delay", "ExplosionDelayVolume", .65f,
+                new AcceptableValueRange<float>(0f, 10f), "HideFromREPOConfig"));
+        configExplosionDelayVolume = Config.Bind("Explosion Delay", "ExplosionDelayVolume", .75f,
             new ConfigDescription("The volume of the explosion delay sound.",
                 new AcceptableValueRange<float>(0f, 1f)));
         configExplosionDelayParticles = Config.Bind("Explosion Delay", "ExplosionDelayParticles", true,
-            "Whether to play particle effects during the explosion delay.");
+            "Whether to play particle effects during the explosion delay, unless Photosensitivity is enabled.");
         configExplosionDelayCameraGlitch = Config.Bind("Explosion Delay", "ExplosionDelayCameraGlitch", true,
-            "Whether to play the camera glitch effect to players holding the nuke when its explosion delay begins.");
+            "Whether to play the camera glitch effect to players holding the nuke when its explosion delay begins, unless Photosensitivity is enabled.");
         
         // Uranium Cloud
         configSpawnUraniumCloud = Config.Bind("Uranium Cloud", "SpawnUraniumCloud", true,
             "Whether to spawn a uranium cloud upon explosion.");
         configUraniumCloudSize = Config.Bind("Uranium Cloud", "UraniumCloudSize", 20f,
-            new ConfigDescription("The size of the uranium cloud, including its damage range.",
+            new ConfigDescription("The size of the uranium cloud, including its damage range. For reference, 15 is the size of one level module.",
                 new AcceptableValueRange<float>(5f, 45f)));
         configUraniumCloudDuration = Config.Bind("Uranium Cloud", "UraniumCloudDuration", 15f,
-            new ConfigDescription("The duration that the uranium cloud will linger for. The HurtCollider will disappear once the duration expires, but particles will linger for several seconds longer.",
+            new ConfigDescription("The duration that the uranium cloud will linger for. The HurtCollider will disappear once the duration expires, but particles will remain for several seconds longer.",
                 new AcceptableValueRange<float>(5f, 45f)));
         configUraniumPlayerDamage = Config.Bind("Uranium Cloud", "UraniumPlayerDamage", 5,
             new ConfigDescription("The amount of damage dealt to players who are inside the uranium cloud.",
                 new AcceptableValueRange<int>(0, 25)));
         configUraniumPlayerDamageRate = Config.Bind("Uranium Cloud", "UraniumPlayerDamageRate", 1.5f,
-            new ConfigDescription("The rate per second to damage the player.",
+            new ConfigDescription("The rate that the uranium cloud damages the player, in seconds.",
                 new AcceptableValueRange<float>(.25f, 5f)));
         configUraniumEnemyDamage = Config.Bind("Uranium Cloud", "UraniumEnemyDamage", 5,
             new ConfigDescription("The amount of damage dealt to enemies that are inside the uranium cloud.",
                 new AcceptableValueRange<int>(0, 25)));
         configUraniumEnemyDamageRate = Config.Bind("Uranium Cloud", "UraniumEnemyDamageRate", 2f,
-            new ConfigDescription("The rate per second to damage enemies.",
+            new ConfigDescription("The rate that the uranium cloud damages enemies, in seconds.",
                 new AcceptableValueRange<float>(.25f, 5f)));
         
         // Break Warning
         configWarningVolume = Config.Bind("Break Warning", "WarningVolume", .35f,
-            new ConfigDescription("The volume of the warning sound. Set to 0 to disable.",
+            new ConfigDescription("The volume of the warning sound that plays when the nuke has one hit remaining. Set to 0 to disable the sound.",
                 new AcceptableValueRange<float>(0f, 1f)));
         configShowWarningVisual = Config.Bind("Break Warning", "ShowWarningVisual", true,
             "Whether to momentarily show a red glow on the nuke when the break warning triggers.");
@@ -181,13 +161,13 @@ public class LegalizeNuclearBombs : BaseUnityPlugin
                 new AcceptableValueRange<float>(1f, 15f)));
         
         // Debug
-        configDebugLogLevel = Config.Bind("Debug", "DebugLogLevel", LogLevel.Disabled,
-            "The debug logging level to use. Keep this disabled during normal gameplay.");
+        configVerboseDebug = Config.Bind("Debug", "VerboseDebug", false,
+            "Whether to enable verbose debug logging, such as timers.");
         
-        // Thanks LC Modding
+        // Thanks, LC Modding
         var orphanedConfigEntries = (Dictionary<ConfigDefinition, string>)Config.GetType().GetProperty(
             "OrphanedEntries", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(Config, null);
-        if (orphanedConfigEntries != null)
+        if (orphanedConfigEntries.Any())
         {
             var s = "Found and removed orphaned ConfigEntries:";
             foreach (var entry in orphanedConfigEntries) s += $"\n{entry.Key} > {entry.Value}";
@@ -197,16 +177,33 @@ public class LegalizeNuclearBombs : BaseUnityPlugin
         Config.Save();
     }
     
-    private void Patch()
+    private void FixUraniumCloudAudioMixer()
     {
-        Harmony ??= new Harmony(Info.Metadata.GUID);
-        Harmony.PatchAll();
+        try
+        {
+            Logger.LogInfo("Loading AssetBundle...");
+            var path = Path.Combine(Path.GetDirectoryName(Info.Location)!, "LegalizeNuclearBombs");
+            BundleLoader.LoadBundle(path, assetBundle =>
+            {
+                foreach (var a in assetBundle.GetAllAssetNames()) Logger.LogDebug(a);
+                
+                var prefab = assetBundle.LoadAsset<GameObject>("Warhead Uranium Cloud");
+                Logger.LogDebug($"{prefab}");
+                if (prefab) Utilities.FixAudioMixerGroups(prefab);
+                else Logger.LogError("Warhead Uranium Cloud prefab not found");
+            }, true);
+        }
+        catch (Exception e)
+        {
+            Logger.LogError(
+                "Failed to fix Audio Mixer Group on \"Warhead Uranium Cloud\" prefab with exception:\n" + e.Message);
+        }
     }
     
-    internal static void Debug(string message, Object? obj = null, LogLevel level = LogLevel.Enabled)
+    internal static void Debug(string message, Object? obj = null, bool verbose = false)
     {
-        if (level > configDebugLogLevel.Value) return;
-        Logger.LogDebug((bool)obj ? $"{obj} ({obj!.GetInstanceID()}): {message}" : message);
+        if (verbose && !configVerboseDebug.Value) return;
+        Logger.LogDebug((bool)obj ? $"{obj} ({obj.GetInstanceID()}): {message}" : message);
     }
     
     // public static void Error(string message, Object? obj = null)
